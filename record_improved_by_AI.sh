@@ -50,7 +50,7 @@ server_ip="192.168.0.37"
 
 # Build timestamp and default .m4a filename
 now="$(date +%a-%d_%m_%Y_%T)_$(uname -m -n -s | tr ' ' '-')"
-default_file="recordtr${now}.m4a"
+default_file="recordtr${now}.mp3"
 file="${2:-$default_file}"
 
 # Determine output format from extension (default to .m4a if none or unsupported)
