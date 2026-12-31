@@ -1,22 +1,24 @@
 #!/bin/bash
-echo $0 \<time e.g. 2200 for start of recording\> \<day of week Monday is 1\>
+echo "$0 <time e.g. 2200 for start of recording> <day of week Monday is 1> [cover.jpeg]"
+
 day=$(date +%w)
 today=$(date +%s)
-off=$(echo $day-${2:-7}|awk -F "-" '{ print (($1-$2>=0?$1-$2:7+$1-$2))*24*3600; }')
-cover=${3:-ak.jpeg}
-cover=${HOME}/Pictures/${cover}
-echo $cover
+off=$(echo "$day-${2:-7}" | awk -F "-" '{ print (($1-$2>=0?$1-$2:7+$1-$2))*24*3600; }')
 
-echo $off
-before=$(($today-$off))
-echo $before
-base=la.hellorayo.co.uk
+cover=${3:-ak.jpeg}
+cover="${HOME}/Pictures/${cover}"
+echo "Using cover: $cover"
+
+before=$((today - off))
+file_date=$(date --date=@"$before" +%Y%m%d)
+base="la.hellorayo.co.uk"
 start=${1:-2200}
 
-echo start at time $start on $(date --date=@$(($before)) +%Y%m%d)
+echo "Start at time $start on $file_date"
 
-file=https://$base/jazz/Jazz-$(date --date=@$(($before)) +%Y%m%d)-$start.mp3
-echo $file
+file="https://$base/jazz/Jazz-${file_date}-${start}.mp3"
+echo "$file"
+
 embed_cover() {
     local audio_file="$1"
     local cover_img="${2:-${HOME}/Pictures/ak.jpeg}"
@@ -43,8 +45,6 @@ embed_cover() {
         return 1
     fi
 
-    echo "$tmp_cover" "$cover_img"
-
     if ffmpeg -nostdin -loglevel error -y -i "$audio_file" -i "$cover_img" \
         -map 0:a -map 1:v -c copy "${extra_flags[@]}" \
         -disposition:v:0 attached_pic "$tmp_cover"; then
@@ -56,120 +56,132 @@ embed_cover() {
     fi
 }
 
-codeback=$(curl -LIs $file -o /dev/null -w "%{http_code}\n")
-echo $codeback
-if [ $codeback != '200' ]
-then
-	echo -e "Sound file:\e[31m $file is not available\e[0m "
-	while [ $codeback == '408' ] || [ $codeback == '521' ] || [ $codeback == '504' ]
-	do
-                sleep 180
-		codeback=$(curl -LIs $file -o /dev/null -w "%{http_code}\n")
-		echo -e "Again sound file:\e[31m $file is not available\e[0m "
-		echo $codeback
-	done
-        if [ $codeback != '200' ]
-        then
-	        exit 12
+# Helper to remove old dated copies, copy the new dated file to Music folders, and embed art
+publish_track() {
+    local src="$1"
+    local prefix="$2"
+#   local dest_name="${prefix}-${file_date}.mp3"
+    local dest_name="${prefix}.mp3"
+
+    rm -f ~/Music/"${prefix}"-*.mp3 ~/Music/mp3/"${prefix}"-*.mp3
+    cp "$src" ~/Music/"$dest_name"
+    embed_cover ~/Music/"$dest_name" "$cover"
+    cp ~/Music/"$dest_name" ~/Music/mp3/"$dest_name"
+}
+
+# Helper to cleanly merge 3 raw MP3s into a single dated j3hour file with one cover
+build_j3hour() {
+    local f1="$1"
+    local f2="$2"
+    local f3="$3"
+#   local dest_name="j3hour-${file_date}.mp3"
+    local dest_name="j3hour.mp3"
+
+    rm -f ~/Music/j3hour-*.mp3 ~/Music/j3hour.mp3
+    ffmpeg -nostdin -loglevel error -y -i "concat:${f1}|${f2}|${f3}" -c copy ~/Music/"$dest_name"
+    embed_cover ~/Music/"$dest_name" "$cover"
+}
+
+codeback=$(curl -LIs "$file" -o /dev/null -w "%{http_code}\n")
+echo "$codeback"
+
+if [ "$codeback" != '200' ]; then
+    echo -e "Sound file:\e[31m $file is not available\e[0m"
+    while [ "$codeback" == '408' ] || [ "$codeback" == '521' ] || [ "$codeback" == '504' ]; do
+        sleep 180
+        codeback=$(curl -LIs "$file" -o /dev/null -w "%{http_code}\n")
+        echo -e "Again sound file:\e[31m $file is not available\e[0m"
+        echo "$codeback"
+    done
+    if [ "$codeback" != '200' ]; then
+        exit 12
+    fi
+fi
+
+mkdir -p ~/sound ~/Music/mp3
+cd ~/sound || exit 1
+
+if [ "$start" = '2200' ]; then
+    if [ "${2:-0}" = '7' ]; then
+        echo "10pm on Sunday"
+        curl -L "$file" > temp.mp3
+        id3v2 -l temp.mp3
+        if [ "$(stat -c%s temp.mp3)" -gt 1000 ]; then
+            id3v2 -c "$(date +%a-%d-%m-%Y:%T) $(uname -a)" temp.mp3
+            mv temp.mp3 jn.mp3
         fi
-fi
 
-cd ~/sound
+        publish_track "jn.mp3" "jn"
+        build_j3hour "jn.mp3" "df.mp3" "ny.mp3"
 
-if [ $start = '2200' ]
-then 
-    if [ ${2:-0} = '7' ]
-    then
-echo 10pm on Sunday
-curl -L $file > temp.mp3
-id3v2 -l temp.mp3
-if [ $(ls -l temp.mp3 | awk '{ print $5 }') -gt 1000 ]; then id3v2 -c "$(date +%a-%d-%m-%Y:%T) $(uname -a)" temp.mp3; mv temp.mp3 jn.mp3;fi
+    elif [ "${2:-0}" = '6' ]; then
+        echo "10pm on Saturday"
+        curl -L "$file" > temp.mp3
+        id3v2 -l temp.mp3
+        if [ "$(stat -c%s temp.mp3)" -gt 1000 ]; then
+            id3v2 -c "$(date +%a-%d-%m-%Y:%T) $(uname -a)" temp.mp3
+            mv temp.mp3 ny.mp3
+        fi
 
-rm ~/Music/j3hour.mp3
-embed_cover "jn.mp3" "$cover"
-embed_cover "df.mp3" "$cover"
-embed_cover "ny.mp3" "$cover"
-cp jn.mp3 ~/Music
-cp jn.mp3 ~/Music
-cp jn.mp3 ~/Music
-cp jn.mp3 ~/Music/mp3
-cp jn.mp3 ~/Music/j3hour.mp3
-cat df.mp3 >> ~/Music/j3hour.mp3
-cat ny.mp3 >> ~/Music/j3hour.mp3
-    elif [ ${2:-0} = '6' ]
-    then
-echo 10pm on Saturday
-curl -L $file > temp.mp3
-id3v2 -l temp.mp3
-if [ $(ls -l temp.mp3 | awk '{ print $5 }') -gt 1000 ]; then id3v2 -c "$(date +%a-%d-%m-%Y:%T) $(uname -a)" temp.mp3; mv temp.mp3 ny.mp3;fi
-
-rm ~/Music/j3hour.mp3
-embed_cover "jn.mp3" "$cover"
-embed_cover "cp.mp3" "$cover"
-embed_cover "ny.mp3" "$cover"
-cp jn.mp3 ~/Music
-cp ny.mp3 ~/Music
-cp ny.mp3 ~/Music/mp3
-cp ny.mp3 ~/Music/j3hour.mp3
-cat cp.mp3 >> ~/Music/j3hour.mp3
-cat jn.mp3 >> ~/Music/j3hour.mp3
+        publish_track "jn.mp3" "jn"
+        publish_track "ny.mp3" "ny"
+        build_j3hour "ny.mp3" "cp.mp3" "jn.mp3"
     fi
-elif [ $start = '1800' ]
-then
-    if [ ${2:-0} = '7' ]
-    then
-echo 6pm on Sunday
-    elif [ ${2:-0} = '6' ]
-    then
-echo 6pm on Saturday
-curl -L $file > temp.mp3
-id3v2 -l temp.mp3
-if [ $(ls -l temp.mp3 | awk '{ print $5 }') -gt 1000 ]; then id3v2 -c "$(date +%a-%d-%m-%Y:%T) $(uname -a)" temp.mp3; mv temp.mp3 cp.mp3;fi
 
-rm ~/Music/j3hour.mp3
-embed_cover "cp.mp3" "$cover"
-cp cp.mp3 ~/Music
-cp cp.mp3 ~/Music/mp3
-cp cp.mp3 ~/Music/j3hour.mp3
-    fi
-elif [ $start = '2100' ]
-then
-    if [ ${2:-0} = '5' ]
-    then
-echo 9pm on Friday
-echo $(ls -l af.mp3 | awk '{ print $5 }')
-curl -L $file > temp.mp3
-id3v2 -l temp.mp3
-if [ $(ls -l temp.mp3 | awk '{ print $5 }') -gt 1000 ]; then id3v2 -c "$(date +%a-%d-%m-%Y:%T) $(uname -a)" temp.mp3; mv temp.mp3 af.mp3;fi
+elif [ "$start" = '1800' ]; then
+    if [ "${2:-0}" = '7' ]; then
+        echo "6pm on Sunday"
+    elif [ "${2:-0}" = '6' ]; then
+        echo "6pm on Saturday"
+        curl -L "$file" > temp.mp3
+        id3v2 -l temp.mp3
+        if [ "$(stat -c%s temp.mp3)" -gt 1000 ]; then
+            id3v2 -c "$(date +%a-%d-%m-%Y:%T) $(uname -a)" temp.mp3
+            mv temp.mp3 cp.mp3
+        fi
 
-rm ~/Music/j3hour.mp3
-embed_cover "af.mp3" "$cover"
-cp af.mp3 ~/Music
-cp af.mp3 ~/Music/mp3
-cp af.mp3 ~/Music/j3hour.mp3
+        publish_track "cp.mp3" "cp"
+        publish_track "cp.mp3" "j3hour"
     fi
-elif [ $start = '1700' ]
-then
-    if [ ${2:-0} = '7' ]
-    then
-echo 5pm on Sunday
-curl -L $file > temp.mp3
-id3v2 -l temp.mp3
-if [ $(ls -l temp.mp3 | awk '{ print $5 }') -gt 1000 ]; then id3v2 -c "$(date +%a-%d-%m-%Y:%T) $(uname -a)" temp.mp3; mv temp.mp3 df.mp3;fi
 
-rm ~/Music/j3hour.mp3
-embed_cover "df.mp3" "$cover"
-cp df.mp3 ~/Music
-cp df.mp3 ~/Music/mp3
-cp df.mp3 ~/Music/j3hour.mp3
-    elif [ ${2:-0} = '6' ]
-    then
-echo 5pm on Saturday
+elif [ "$start" = '2100' ]; then
+    if [ "${2:-0}" = '5' ]; then
+        echo "9pm on Friday"
+        curl -L "$file" > temp.mp3
+        id3v2 -l temp.mp3
+        if [ "$(stat -c%s temp.mp3)" -gt 1000 ]; then
+            id3v2 -c "$(date +%a-%d-%m-%Y:%T) $(uname -a)" temp.mp3
+            mv temp.mp3 af.mp3
+        fi
+
+        publish_track "af.mp3" "af"
+        publish_track "af.mp3" "j3hour"
     fi
+
+elif [ "$start" = '1700' ]; then
+    if [ "${2:-0}" = '7' ]; then
+        echo "5pm on Sunday"
+        curl -L "$file" > temp.mp3
+        id3v2 -l temp.mp3
+        if [ "$(stat -c%s temp.mp3)" -gt 1000 ]; then
+            id3v2 -c "$(date +%a-%d-%m-%Y:%T) $(uname -a)" temp.mp3
+            mv temp.mp3 df.mp3
+        fi
+
+        publish_track "df.mp3" "df"
+        publish_track "df.mp3" "j3hour"
+    elif [ "${2:-0}" = '6' ]; then
+        echo "5pm on Saturday"
+    fi
+
 else
-curl -L $file > temp.mp3
-id3v2 -l temp.mp3
-if [ $(ls -l temp.mp3 | awk '{ print $5 }') -gt 1000 ]; then id3v2 -c "$(date +%a-%d-%m-%Y:%T) $(uname -a)" temp.mp3; mv temp.mp3 jazz.mp3;fi
-
+    curl -L "$file" > temp.mp3
+    id3v2 -l temp.mp3
+    if [ "$(stat -c%s temp.mp3)" -gt 1000 ]; then
+        id3v2 -c "$(date +%a-%d-%m-%Y:%T) $(uname -a)" temp.mp3
+        mv temp.mp3 jazz.mp3
+    fi
 fi
-mpc --wait update 
+
+mpc --wait update
+
